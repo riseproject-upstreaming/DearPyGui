@@ -74,6 +74,7 @@ jobs:
 
   build-mac-silicon-wheels:
 
+    if: false
     runs-on: macos-latest-xlarge
     strategy:
       matrix:
