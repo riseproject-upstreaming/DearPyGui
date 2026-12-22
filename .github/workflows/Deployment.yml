@@ -2,6 +2,8 @@ name: Deployment
 
 on:
 
+  pull_request:
+
   workflow_dispatch:
 
     branches:
@@ -41,7 +43,7 @@ jobs:
       uses: actions/checkout@v4
 
     - name: Setup Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7.1.0
       with:
         python-version: ${{ matrix.python-version }}
 
@@ -53,6 +55,7 @@ jobs:
         git submodule update --init --recursive ./thirdparty/freetype
 
     - name: Mark Versions
+      if: github.event_name == 'workflow_dispatch'
       shell: cmd
       run: |
         cd %GITHUB_WORKSPACE%
@@ -74,6 +77,7 @@ jobs:
 
   build-mac-silicon-wheels:
 
+    if: false
     runs-on: macos-latest-xlarge
     strategy:
       matrix:
@@ -85,7 +89,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -128,7 +132,7 @@ jobs:
       uses: actions/checkout@v4
 
     - name: Setup Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7.1.0
       with:
         python-version: ${{ matrix.python-version }}
 
@@ -141,6 +145,7 @@ jobs:
         sudo apt-get install libglu1-mesa-dev libgl1-mesa-dev xorg-dev libxrandr-dev -y
 
     - name: Mark Versions
+      if: github.event_name == 'workflow_dispatch'
       run: |
         cd $GITHUB_WORKSPACE
         echo ${{ github.event.inputs.version }} > version_number.txt
@@ -173,7 +178,7 @@ jobs:
       uses: actions/checkout@v4
 
     - name: Setup Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7.1.0
       with:
         python-version: ${{ matrix.python-version }}
 
@@ -186,6 +191,7 @@ jobs:
         sudo apt-get install libglu1-mesa-dev libgl1-mesa-dev xorg-dev libxrandr-dev -y
 
     - name: Mark Versions
+      if: github.event_name == 'workflow_dispatch'
       run: |
         cd $GITHUB_WORKSPACE
         echo ${{ github.event.inputs.version }} > version_number.txt
@@ -203,9 +209,62 @@ jobs:
         path: ${{ github.workspace }}/dist/*.whl
         overwrite: true
 
+  build-linux-riscv64-wheels:
+
+    runs-on: ubuntu-24.04-riscv
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: [ "3.10", "3.11", "3.12", "3.13", "3.14", "3.15" ]
+
+    steps:
+
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Setup Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v7.1.0
+      with:
+        python-version: ${{ matrix.python-version }}
+        mirror: https://raw.githubusercontent.com/riseproject-dev/python-versions/main
+
+    - name: Retrieve submodules/Dependencies
+      run: |
+        git submodule update --init --recursive ./thirdparty/imgui
+        git submodule update --init --recursive ./thirdparty/implot
+        git submodule update --init --recursive ./thirdparty/glfw
+        sudo apt-get update
+        sudo apt-get install libglu1-mesa-dev libgl1-mesa-dev xorg-dev libxrandr-dev -y
+
+    - name: Mark Versions
+      if: github.event_name == 'workflow_dispatch'
+      run: |
+        cd $GITHUB_WORKSPACE
+        echo ${{ github.event.inputs.version }} > version_number.txt
+
+    - name: Build Wheel
+      run: |
+        cd $GITHUB_WORKSPACE
+        python -m pip install --upgrade pip wheel setuptools
+        python -m setup bdist_wheel --plat-name manylinux_2_39_riscv64 --dist-dir dist
+
+    - name: Test Wheel
+      run: |
+        python -m pip install "$GITHUB_WORKSPACE"/dist/*.whl
+        cd /tmp
+        python -m unittest discover -v -s "$GITHUB_WORKSPACE/testing" -p simple_tests.py
+
+    - name: Upload Linux ${{ matrix.python-version }} Wheel
+      uses: actions/upload-artifact@v4
+      with:
+        name: linuxriscv64build${{ matrix.python-version }}
+        path: ${{ github.workspace }}/dist/*.whl
+        overwrite: true
+
   deploy-packages:
 
-    needs: [build-windows-wheels, build-linux-x64-wheels, build-linux-aarch64-wheels, build-mac-silicon-wheels]
+    if: github.event_name != 'pull_request'
+    needs: [build-windows-wheels, build-linux-x64-wheels, build-linux-aarch64-wheels, build-linux-riscv64-wheels, build-mac-silicon-wheels]
     runs-on: windows-2022
 
     steps:
@@ -214,7 +273,7 @@ jobs:
       uses: actions/checkout@v4
 
     - name: Set up Python 3.9
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7.1.0
       with:
         python-version: 3.9
 
@@ -233,6 +292,7 @@ jobs:
         python -m twine upload apple10sbuild*/* -u __token__ -p ${{ secrets.PYPI_PASSWORD }} --skip-existing
         python -m twine upload linuxbuild*/* -u __token__ -p ${{ secrets.PYPI_PASSWORD }} --skip-existing
         python -m twine upload linuxaarchbuild*/* -u __token__ -p ${{ secrets.PYPI_PASSWORD }} --skip-existing
+        python -m twine upload linuxriscv64build*/* -u __token__ -p ${{ secrets.PYPI_PASSWORD }} --skip-existing
 
     - name: Test PyPi Deployment
       shell: cmd
@@ -243,3 +303,4 @@ jobs:
         python -m twine upload --repository testpypi apple10sbuild*/* -u __token__ -p ${{ secrets.TEST_PYPI_PASSWORD }} --skip-existing
         python -m twine upload --repository testpypi linuxbuild*/* -u __token__ -p ${{ secrets.TEST_PYPI_PASSWORD }} --skip-existing
         python -m twine upload --repository testpypi linuxaarchbuild*/* -u __token__ -p ${{ secrets.TEST_PYPI_PASSWORD }} --skip-existing
+        python -m twine upload --repository testpypi linuxriscv64build*/* -u __token__ -p ${{ secrets.TEST_PYPI_PASSWORD }} --skip-existing
